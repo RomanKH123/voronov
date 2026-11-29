@@ -1,6 +1,8 @@
-/* A quieter pass over the existing homepage, without changing its section order. */
-.home-refined main > :is(section:not(.home-hero), aside) { margin-top: 88px; }
-.home-refined .home-hero { padding-top: 56px; padding-bottom: 24px; }
+/* Shared spacing for the homepage and service landings. */
+.home-refined { --home-section-spacing: 88px; }
+.home-refined main > :is(section:not(.home-hero, .service-section), aside) { margin-top: var(--home-section-spacing); }
+.home-refined.service-layout .service-section { padding-block: calc(var(--home-section-spacing) / 2); }
+.home-refined .blok_1.home-hero { padding-top: 56px; padding-bottom: 24px; }
 .home-refined .home-hero__main { min-height: 470px; }
 .home-refined .home-hero__description { max-width: 570px; line-height: 1.7; }
 .home-refined .home-hero__note { max-width: 510px; line-height: 1.6; }
@@ -41,11 +43,9 @@
 .home-refined #contacts .contact_value { grid-column: 3; min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
 .home-refined #contacts .contact_item:hover { transform: none; box-shadow: none; }
 .home-refined #contacts .contact_item:hover .contact_icon { transform: none; box-shadow: none; }
-@media (max-width: 1000px) and (min-width: 768px) {
-}
 @media (max-width: 767px) {
-    .home-refined main > :is(section:not(.home-hero), aside) { margin-top: 64px; }
-    .home-refined .home-hero { padding-top: 30px; padding-bottom: 0; }
+    .home-refined { --home-section-spacing: 64px; }
+    .home-refined .blok_1.home-hero { padding-top: 30px; padding-bottom: 0; }
     .home-refined .home-hero__main { min-height: 0; }
     .home-refined .home-hero__copy { padding-bottom: 0; }
     .home-refined .home-mascot { max-width: 260px; padding-bottom: 0; }

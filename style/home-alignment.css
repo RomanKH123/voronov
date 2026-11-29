@@ -1,6 +1,7 @@
 /* Shared content edges; cards keep their own interior padding. */
 .home-aligned { --home-content-width: 1216px; --home-page-gutter: 22px; }
-.home-aligned main > :is(section:not(.home-hero), aside, nav) {
+.home-aligned main > :is(section:not(.home-hero, .service-section), aside, nav:not(.service-breadcrumbs)),
+.home-aligned :is(.service-wrap, .service-breadcrumbs) {
     box-sizing: border-box;
     width: calc(100% - 2 * var(--home-page-gutter));
     max-width: var(--home-content-width);
@@ -11,6 +12,7 @@
     padding-left: 0;
     padding-right: 0;
 }
+.home-aligned :is(.service-wrap, .service-breadcrumbs) { padding-inline: 0; }
 .home-aligned .audience-section .studio-intro,
 .home-aligned #services .client-services__grid,
 .home-aligned #contacts .contacts_content {
@@ -21,7 +23,7 @@
     margin-right: 0;
 }
 .home-aligned #works .projects_showcase { padding-left: 0; padding-right: 0; }
-.home-aligned .home-hero { padding-left: var(--home-page-gutter); padding-right: var(--home-page-gutter); }
+.home-aligned .blok_1.home-hero { padding-inline: var(--home-page-gutter); }
 .home-aligned .home-hero__main,
 .home-aligned .home-hero__services { max-width: var(--home-content-width); margin-left: auto; margin-right: auto; }
 .home-aligned .header-new { padding-left: max(var(--home-page-gutter), calc((100% - var(--home-content-width)) / 2)); padding-right: max(var(--home-page-gutter), calc((100% - var(--home-content-width)) / 2)); }
