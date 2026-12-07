@@ -137,4 +137,18 @@
     .client-reviews__grid {
         grid-template-columns: minmax(0, 1fr);
     }
+
+    .client-reviews-viewer {
+        width: calc(100% - 12px);
+        max-width: none;
+        border-radius: 12px;
+    }
+
+    .client-reviews-viewer > div {
+        padding: 6px;
+    }
+
+    .client-reviews-viewer img {
+        width: 100%;
+    }
 }
