@@ -10,6 +10,14 @@ $update = json_decode($raw, true);
 if (!is_array($update) || !isset($update['update_id'])) jsonResponse(['ok' => false], 400);
 try {
     $reply = telegramState(function (&$state) use ($update) { return telegramHandleUpdate($state, $update, time()); });
+    $queueSecret = envValue('TELEGRAM_QUEUE_SECRET');
+    if ($queueSecret !== '' && hash_equals($queueSecret, $_SERVER['HTTP_X_TELEGRAM_QUEUE_SECRET'] ?? '')) {
+        jsonResponse(['ok' => true, 'bot_reply' => $reply]);
+    }
+    $queueSecret = envValue('TELEGRAM_QUEUE_SECRET');
+    if ($queueSecret !== '' && hash_equals($queueSecret, $_SERVER['HTTP_X_TELEGRAM_QUEUE_SECRET'] ?? '')) {
+        jsonResponse(['ok' => true, 'bot_reply' => $reply]);
+    }
     if ($reply !== null) {
         if ($reply['delete_message_id'] !== null) telegramRequest('deleteMessage', ['chat_id' => $reply['chat_id'], 'message_id' => $reply['delete_message_id']]);
         unset($reply['delete_message_id']);

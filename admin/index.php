@@ -267,6 +267,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         die('Ошибка безопасности');
     }
     
+    if ($_POST['action'] === 'telegram_setup') {
+        require_once dirname(__DIR__) . '/api/telegram-registration.php';
+        $_SESSION['telegram_setup_result'] = registerTelegramWebhook(true);
+        header('Location: index.php#telegram', true, 303);
+        exit;
+    }
+
     try {
         $pdo = db();
         
@@ -347,6 +354,12 @@ try {
 
 // Генерируем CSRF токен
 $csrf_token = generateCSRFToken();
+$telegramSetupResult = $_SESSION['telegram_setup_result'] ?? null;
+unset($_SESSION['telegram_setup_result']);
+if ($telegramSetupResult === null) {
+    require_once dirname(__DIR__) . '/api/telegram-registration.php';
+    $telegramSetupResult = telegramWebhookSetupStatus();
+}
 ?>
 <!DOCTYPE html>
 <html lang="ru">
@@ -415,6 +428,16 @@ $csrf_token = generateCSRFToken();
             </div>
         </div>
         
+        <form method="POST" id="telegram" class="filters">
+            <input type="hidden" name="csrf_token" value="<?php echo $csrf_token; ?>">
+            <button type="submit" class="filter-btn" name="action" value="telegram_setup">Настроить Telegram</button>
+            <?php if ($telegramSetupResult !== null): ?>
+                <p role="<?php echo $telegramSetupResult['ok'] ? 'status' : 'alert'; ?>">
+                    <?php echo htmlspecialchars($telegramSetupResult['message']); ?>
+                </p>
+            <?php endif; ?>
+        </form>
+
         <div class="filters">
             <div class="filter-buttons">
                 <button class="filter-btn active" data-filter="all">Все</button>

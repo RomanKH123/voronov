@@ -23,3 +23,66 @@ assert.equal((await call('/api', {method:'getMe', payload:{}})).status, 502);
 globalThis.fetch = async () => { throw new Error('network unavailable'); };
 assert.equal((await call('/api', {method:'getMe', payload:{}})).status, 502);
 console.log('PASS: Worker authentication, API allowlist, payload limits, fixed webhook destination, redirect rejection and network failure');
+
+const queueEnv = { ...env, TELEGRAM_QUEUE_SECRET: 'queue-secret' };
+const payload = { chat_id: '123', text: 'New lead' };
+const calls = [];
+let telegramStatus = 200;
+globalThis.fetch = async (url, options) => {
+    const body = JSON.parse(options.body);
+    calls.push({ url, body });
+    if (url.startsWith('https://api.telegram.org/')) {
+        return Response.json({ ok: telegramStatus === 200 }, { status: telegramStatus });
+    }
+    assert.equal(url, 'https://site.example/api/telegram-queue.php');
+    assert.equal(options.headers['X-Telegram-Queue-Secret'], 'queue-secret');
+    if (body.action === 'claim') return Response.json({ ok: true, lease: 'lease', jobs: [{ id: 'job', payload }] });
+    return Response.json({ ok: true });
+};
+await worker.scheduled(null, queueEnv);
+assert.deepEqual(calls.map(call => call.body), [
+    { action: 'claim' }, payload, { action: 'ack', id: 'job', lease: 'lease' }
+]);
+calls.length = 0;
+telegramStatus = 502;
+await assert.rejects(worker.scheduled(null, queueEnv), /will be retried/);
+assert.deepEqual(calls.map(call => call.body), [{ action: 'claim' }, payload]);
+console.log('PASS: scheduled Worker acknowledges successful sends and leaves failed sends for retry');
+
+const setupUrl = 'https://worker.example/webhook';
+const setupCalls = [];
+globalThis.fetch = async (url, options) => {
+    const body = JSON.parse(options.body);
+    setupCalls.push({ url, body });
+    if (body.action === 'claim') {
+        return Response.json({ ok: true, jobs: [], webhook_setup: { id: 'setup-id', url: setupUrl } });
+    }
+    return Response.json({ ok: true });
+};
+await worker.scheduled(null, queueEnv);
+assert.equal(setupCalls[1].url, 'https://api.telegram.org/bottest-token/setWebhook');
+assert.equal(setupCalls[1].body.url, setupUrl);
+assert.equal(setupCalls[1].body.secret_token, env.TELEGRAM_WEBHOOK_SECRET);
+assert.deepEqual(setupCalls[2].body, { action: 'webhook_result', id: 'setup-id', code: 200 });
+
+const replyCalls = [];
+globalThis.fetch = async (url, options) => {
+    replyCalls.push(url);
+    if (url.startsWith('https://site.example/')) {
+        assert.equal(options.headers['X-Telegram-Queue-Secret'], 'queue-secret');
+        return Response.json({ ok: true, bot_reply: { chat_id: '123', text: 'Ready', delete_message_id: 42 } });
+    }
+    return Response.json({ ok: true });
+};
+const webhookResponse = await worker.fetch(new Request(setupUrl, {
+    method: 'POST',
+    headers: { 'X-Telegram-Bot-Api-Secret-Token': env.TELEGRAM_WEBHOOK_SECRET },
+    body: JSON.stringify({ update_id: 2 }),
+}), queueEnv);
+assert.deepEqual(await webhookResponse.json(), { ok: true });
+assert.deepEqual(replyCalls, [
+    'https://site.example/api/telegram-webhook.php',
+    'https://api.telegram.org/bottest-token/deleteMessage',
+    'https://api.telegram.org/bottest-token/sendMessage',
+]);
+console.log('PASS: Worker registers webhook and sends bot replies directly in queue mode');

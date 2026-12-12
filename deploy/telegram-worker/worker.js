@@ -50,7 +50,67 @@ async function forward(url, body, headers = {}, timeout = 4000) {
     } finally { clearTimeout(timer); }
 }
 
+async function queueRequest(env, action) {
+    const url = new URL('/api/telegram-queue.php', env.TELEGRAM_SITE_URL);
+    if (url.protocol !== 'https:') throw new Error('Telegram queue requires HTTPS');
+    const response = await forward(url.href, JSON.stringify(action),
+        { 'X-Telegram-Queue-Secret': env.TELEGRAM_QUEUE_SECRET }, 8000);
+    const data = await response.json();
+    if (!response.ok || data.ok !== true) throw new Error('Telegram queue request failed');
+    return data;
+}
+
 export default {
+    async scheduled(_controller, env) {
+        if (!env.TELEGRAM_QUEUE_SECRET) return;
+        if (!env.TELEGRAM_BOT_TOKEN) throw new Error('Missing Telegram bot token');
+
+        const { lease, jobs, webhook_setup: setup } = await queueRequest(env, { action: 'claim' });
+        let failed = false;
+        if (setup) {
+            try {
+                if (!env.TELEGRAM_WEBHOOK_SECRET) throw new Error('Missing webhook secret');
+                const response = await forward(
+                    `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setWebhook`,
+                    JSON.stringify({
+                        url: setup.url, secret_token: env.TELEGRAM_WEBHOOK_SECRET,
+                        allowed_updates: ['message'], max_connections: 1
+                    })
+                );
+                const result = await response.json();
+                if (response.status === 429 || response.status >= 500) throw new Error('Telegram unavailable');
+                await queueRequest(env, {
+                    action: 'webhook_result', id: setup.id,
+                    code: result.ok === true ? 200 : (result.error_code || response.status || 500)
+                });
+            } catch {
+                failed = true;
+            }
+        }
+        for (const { id, payload } of jobs) {
+            try {
+                const response = await forward(
+                    `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`,
+                    JSON.stringify(payload)
+                );
+                const result = await response.json();
+                if (response.status === 429 || result.error_code === 429) {
+                    failed = true;
+                    break;
+                }
+                // Telegram permanently rejects delivery when the recipient blocks the bot.
+                if (result.ok !== true && result.error_code !== 403) {
+                    failed = true;
+                    continue;
+                }
+                await queueRequest(env, { action: 'ack', id, lease });
+            } catch {
+                failed = true;
+            }
+        }
+        if (failed) throw new Error('Telegram notifications will be retried; webhook setup may also be pending');
+    },
+
     async fetch(request, env) {
         const path = new URL(request.url).pathname;
         if (!['/api', '/webhook'].includes(path)) return reply({ ok: false }, 404);
@@ -68,8 +128,22 @@ export default {
             let site;
             try { site = new URL(env.TELEGRAM_SITE_URL); } catch { return reply({ ok: false }, 503); }
             if (site.protocol !== 'https:') return reply({ ok: false }, 503);
-            return forward(new URL('/api/telegram-webhook.php', site).href, raw,
-                { 'X-Telegram-Bot-Api-Secret-Token': secret }, 20000);
+            const headers = { 'X-Telegram-Bot-Api-Secret-Token': secret };
+            const useQueue = env.TELEGRAM_QUEUE_SECRET && env.TELEGRAM_BOT_TOKEN;
+            if (useQueue) headers['X-Telegram-Queue-Secret'] = env.TELEGRAM_QUEUE_SECRET;
+            const response = await forward(new URL('/api/telegram-webhook.php', site).href, raw, headers, 20000);
+            if (!useQueue || !response.ok) return response;
+            const { bot_reply: botReply } = await response.json();
+            if (botReply) {
+                const { delete_message_id: messageId, ...message } = botReply;
+                const api = `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/`;
+                if (messageId !== null) {
+                    await forward(api + 'deleteMessage', JSON.stringify({ chat_id: message.chat_id, message_id: messageId }));
+                }
+                const sent = await forward(api + 'sendMessage', JSON.stringify(message));
+                if (!sent.ok) return reply({ ok: false }, 502);
+            }
+            return reply({ ok: true });
         }
         if (!methods.has(data.method) || !data.payload || typeof data.payload !== 'object' || Array.isArray(data.payload)) return reply({ ok: false }, 400);
         if (!env.TELEGRAM_BOT_TOKEN) return reply({ ok: false }, 503);

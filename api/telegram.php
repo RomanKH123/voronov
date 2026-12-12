@@ -38,16 +38,26 @@ function telegramState(callable $callback): mixed
     $directory = dirname(__DIR__) . '/.private';
     if (!is_dir($directory) && !mkdir($directory, 0700, true) && !is_dir($directory)) throw new RuntimeException('Bot storage unavailable');
     if (!is_file($directory . '/.htaccess') && file_put_contents($directory . '/.htaccess', "Require all denied\n") === false) throw new RuntimeException('Bot storage protection unavailable');
-    $handle = fopen($directory . '/telegram.json', 'c+');
+    $path = $directory . '/telegram.json';
+    $handle = fopen($directory . '/telegram.lock', 'c');
     if (!$handle) throw new RuntimeException('Bot storage unavailable');
     try {
         if (!flock($handle, LOCK_EX)) throw new RuntimeException('Bot storage lock unavailable');
-        $raw = stream_get_contents($handle);
+        $raw = is_file($path) ? file_get_contents($path) : '';
+        if ($raw === false) throw new RuntimeException('Bot storage read failed');
         $state = $raw === '' ? ['chats' => [], 'failures' => []] : json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
         $result = $callback($state);
         $encoded = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-        rewind($handle);
-        if (!ftruncate($handle, 0) || fwrite($handle, $encoded) !== strlen($encoded) || !fflush($handle)) throw new RuntimeException('Bot storage write failed');
+        if ($encoded !== $raw) {
+            $temporary = $directory . '/telegram.tmp';
+            try {
+                if (file_put_contents($temporary, $encoded) !== strlen($encoded) || !rename($temporary, $path)) {
+                    throw new RuntimeException('Bot storage write failed');
+                }
+            } finally {
+                if (is_file($temporary)) unlink($temporary);
+            }
+        }
         return $result;
     } finally { flock($handle, LOCK_UN); fclose($handle); }
 }
@@ -110,18 +120,53 @@ function telegramHandleUpdate(array &$state, array $update, int $now): ?array
 
 function notifyTelegramLead(): void
 {
-    if (envValue('TELEGRAM_BOT_TOKEN') === '') return;
+    $queueEnabled = envValue('TELEGRAM_QUEUE_SECRET') !== '';
+    if (!$queueEnabled && envValue('TELEGRAM_BOT_TOKEN') === '') return;
     try {
-        $recipients = telegramState(function (&$state) {
-            return array_keys(array_filter($state['chats'] ?? [], fn($chat) => !empty($chat['authorized'])));
+        $recipients = telegramState(function (&$state) use ($queueEnabled) {
+            $recipients = array_keys(array_filter($state['chats'] ?? [], fn($chat) => !empty($chat['authorized'])));
+            if ($queueEnabled) {
+                foreach ($recipients as $chatId) {
+                    $state['notifications'][bin2hex(random_bytes(16))] = [
+                        'chat_id' => (string)$chatId, 'available_at' => time(),
+                    ];
+                }
+            }
+            return $recipients;
         });
-        // No application data enters the Telegram or relay payload.
-        $text = 'На сайте появилась новая заявка.';
-        $url = rtrim(envValue('TELEGRAM_SITE_URL', 'https://voronov-art.ru'), '/') . '/admin/';
+        if ($queueEnabled) return;
         foreach ($recipients as $chatId) {
-            telegramRequest('sendMessage', ['chat_id' => (string)$chatId, 'text' => $text,
-                'link_preview_options' => ['is_disabled' => true],
-                'reply_markup' => ['inline_keyboard' => [[['text' => 'Открыть админку', 'url' => $url]]]]]);
+            telegramRequest('sendMessage', telegramLeadPayload((string)$chatId));
         }
     } catch (Throwable $e) { error_log('Telegram notification unavailable'); }
+}
+
+function telegramLeadPayload(string $chatId): array
+{
+    $url = rtrim(envValue('TELEGRAM_SITE_URL', 'https://voronov-art.ru'), '/') . '/admin/';
+    return [
+        'chat_id' => $chatId,
+        'text' => 'На сайте появилась новая заявка.',
+        'link_preview_options' => ['is_disabled' => true],
+        'reply_markup' => ['inline_keyboard' => [[['text' => 'Открыть админку', 'url' => $url]]]],
+    ];
+}
+
+function telegramClaimNotifications(array &$state, int $now): array
+{
+    $lease = bin2hex(random_bytes(16));
+    $jobs = [];
+    $state['notifications'] ??= [];
+    foreach ($state['notifications'] as $id => &$job) {
+        if (empty($state['chats'][$job['chat_id']]['authorized'])) {
+            unset($state['notifications'][$id]);
+            continue;
+        }
+        if ($job['available_at'] > $now) continue;
+        $job['available_at'] = $now + 300;
+        $job['lease'] = $lease;
+        $jobs[] = ['id' => $id, 'payload' => telegramLeadPayload($job['chat_id'])];
+        if (count($jobs) === 10) break;
+    }
+    return ['ok' => true, 'lease' => $lease, 'jobs' => $jobs];
 }
